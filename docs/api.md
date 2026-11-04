@@ -98,8 +98,9 @@ added.
 
 `inventory` returns one row per item and unit, estimated from the lines on receipts: `item_key`, `unit`,
 `name`, `tracked` (`auto`, `on` or `off`), `status`, `last_bought`, `last_qty`, `qty_left`, `used_pct`,
-`days_left`, `lasts_days`, `days_per_unit`, `cycles`, `last_price` (with `last_price_cents`) and
-`cheapest_merchant`. A field that doesn't apply to the status is `null`. `status` is one of:
+`days_left`, `lasts_days`, `days_per_unit`, `cycles`, `last_price` (with `last_price_cents`),
+`cheapest_merchant`, and `last_merchant` with `last_paid` (`last_paid_cents`): the store and the cost of the
+latest receipt line. A field that doesn't apply to the status is `null`. `status` is one of:
 
 | Status | Meaning |
 |---|---|

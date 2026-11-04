@@ -84,6 +84,7 @@ test('inventory and shopping list tools work over the API', async () => {
   assert.ok(soap, JSON.stringify(inv))
   assert.equal(soap.last_price, 3.49)
   assert.equal(soap.last_price_cents, 349)
+  assert.deepEqual([soap.last_merchant, soap.last_paid, soap.last_paid_cents], ['Corner Market', 3.49, 349])
 
   const logged = await ok('log_usage', { item_key: soap.item_key, qty: 500, qty_unit: 'ml' })
   assert.deepEqual([logged.unit, logged.qty, logged.at], ['gal', 0.132, day])

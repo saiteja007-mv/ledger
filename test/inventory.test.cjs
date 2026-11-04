@@ -58,6 +58,7 @@ test('inventory from receipts, mark_used_up and tracking', () => {
   for (const d of ['2026-10-01', '2026-10-07']) db.addReceipt({ merchant: 'Corner Market', purchased_at: `${d}T10:00:00`, total_cents: 349, line_items: [{ name: 'Test oat milk 1 gal', price: 3.49 }, { name: 'Sales tax', price: 0.2 }] })
   const [it] = db.inventory({ q: 'test oat milk', today: '2026-10-10' })
   assert.equal(it.status, 'in_stock'); assert.equal(it.cheapest_merchant, 'Corner Market')
+  assert.deepEqual([it.last_merchant, it.last_paid_cents], ['Corner Market', 349])
   assert.equal(db.inventory({ q: 'sales tax', include_untracked: true, today: '2026-10-10' }).length, 0)
   db.markUsedUp({ item_key: it.item_key, at: '2026-10-11' }); db.markUsedUp({ item_key: it.item_key, at: '2026-10-11' })
   assert.equal(db.inventory({ q: 'test oat milk', today: '2026-10-12' })[0].status, 'used_up')

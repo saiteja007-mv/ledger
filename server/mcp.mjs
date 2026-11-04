@@ -295,7 +295,7 @@ export function buildServer(d) {
       status: z.enum(['learning', 'in_stock', 'running_low', 'used_up', 'lapsed', 'off', 'once']).optional(),
       include_untracked: z.boolean().optional() },
     async ({ q, status, include_untracked }) => db.inventory({ q, status, include_untracked, today: today() })
-      .map((i) => ({ ...i, last_price: money(i.last_price_cents) })))
+      .map((i) => ({ ...i, last_price: money(i.last_price_cents), last_paid: money(i.last_paid_cents) })))
 
   T('shopping_list', 'The open shopping list: items with qty, why they are on it (`source`: user | ai | rule, plus `reason`), the last price paid and the cheapest recent merchant, and the estimated `total`. `ai` says when Claude last refreshed the list and whether a refresh is pending.',
     {},

@@ -736,7 +736,9 @@ function inventory({ q = null, status = null, include_untracked = false, today =
       .reduce((a, r) => (!a || r.unit_price_cents <= a.unit_price_cents ? r : a), null)   // newest wins a tie
     out.push({ item_key: p.item_key, unit: p.unit, name, tracked: t == null ? 'auto' : t ? 'on' : 'off', ...e,
       last_price_cents: p.rows.findLast((r) => r.unit_price_cents != null)?.unit_price_cents ?? null,
-      cheapest_merchant: cheapest?.merchant ?? null })
+      cheapest_merchant: cheapest?.merchant ?? null,
+      // the latest receipt line: where it was bought and what that line cost ("Bought at Corner Market · $3.49")
+      last_merchant: p.rows.at(-1).merchant ?? null, last_paid_cents: p.rows.at(-1).total_cents ?? null })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name) || a.unit.localeCompare(b.unit))
 }
