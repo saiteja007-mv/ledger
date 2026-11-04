@@ -73,12 +73,17 @@ Pure function in a new `server/inventory.cjs`, unit-tested. Per tracked `(item_k
    Used up tap are real; rebuy-closed ones are the estimate.
 5. Current state from the latest purchase `t_n, q_n` and today:
    - Used up recorded after `t_n` → **used up**, nothing left.
-   - No completed cycle yet → **learning** (show bought date and qty only).
-   - Otherwise expected life `E = q_n × L`, elapsed `a = today − t_n`,
-     `used = min(1, a / E)`, `days_left = max(0, E − a)`, `qty_left = q_n × (1 − used)`.
+   - No completed cycle and no logged use yet → **learning** (show bought date and qty only).
+   - Otherwise expected life `E = q_n × L`, elapsed `a = today − t_n`, logged since `t_n` `u` (see below),
+     `used = min(1, max(a / E, u / q_n))`, `days_left = E × (1 − used)`, `qty_left = q_n × (1 − used)`.
 6. Status: **running low** when `used ≥ 0.8` or `days_left ≤ 2`; **in stock** otherwise
    *(builder's call on the cut-offs)*.
-7. **Lapsed:** no rebuy and no Used up for longer than `3 × E` (and at least 30 days) → the owner probably
+7. **Logged use** (`log_usage`, added 2026-11-04): an amount used, converted to the item's unit, such as
+   329 g of rice from a meal log. Logs dated on or after `t_n` add up to `u`. With no completed cycle,
+   `L = max(1, a) / u` (assumes every use was logged); with completed cycles `L` stays theirs and a log can
+   only show more of the pack gone. A log also makes a bought-once item count as tracked and resets the
+   lapse clock. Logs live in their own `item_usage` table, so they do not move the shopping change marker.
+8. **Lapsed:** no rebuy, no Used up and no logged use for longer than `3 × E` (and at least 30 days) → the owner probably
    stopped buying it or switched brands. Lapsed items leave the list and the tracked sections and show
    under Not tracked until bought again. *(builder's call)*
 
@@ -174,6 +179,7 @@ The last AI run (time, ok/error, message), the refresh-requested marker and the 
 |---|---|---|
 | `inventory` | read | Tracked items with the fields above; filter `status` (`running_low`, `used_up`, …) and `q`; `include_untracked` adds off, bought-once and lapsed items |
 | `mark_used_up` | write | `item_key`, optional `unit` (default: the unit bought most recently), optional date (default today) |
+| `log_usage` | write | `item_key`, `qty`, optional `qty_unit` (g, kg, oz, lb, ml, l, gal, each; default the item's unit), optional `unit`, optional date |
 | `set_item_tracking` | write | `item_key`, `unit`, `tracked: true / false / null (auto)` |
 | `shopping_list` | read | Open items with source, reason, price hint and estimated total, plus last AI run status |
 | `update_shopping_list` | write | `add` / `bought` / `dismiss` / `remove` by id or name |

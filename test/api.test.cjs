@@ -71,7 +71,7 @@ test('every MCP tool is exposed, plus the app extras', async () => {
     'list_audit', 'list_receipts', 'get_receipt', 'get_receipt_image', 'upsert_transactions', 'record_balance',
     'add_receipt', 'item_prices', 'item_price_history', 'set_receipt_items', 'set_category', 'mark_reviewed',
     'void_transaction', 'set_budget', 'categories', 'networth', 'upload_receipt_photo', 'merchant_logo',
-    'inventory', 'mark_used_up', 'set_item_tracking', 'shopping_list', 'update_shopping_list', 'refresh_shopping_list']) assert.ok(names.has(n), n)
+    'inventory', 'mark_used_up', 'log_usage', 'set_item_tracking', 'shopping_list', 'update_shopping_list', 'refresh_shopping_list']) assert.ok(names.has(n), n)
 })
 
 test('inventory and shopping list tools work over the API', async () => {
@@ -85,6 +85,8 @@ test('inventory and shopping list tools work over the API', async () => {
   assert.equal(soap.last_price, 3.49)
   assert.equal(soap.last_price_cents, 349)
 
+  const logged = await ok('log_usage', { item_key: soap.item_key, qty: 500, qty_unit: 'ml' })
+  assert.deepEqual([logged.unit, logged.qty, logged.at], ['gal', 0.132, day])
   const used = await ok('mark_used_up', { item_key: soap.item_key })
   assert.equal(used.at, day)
   assert.equal(used.item_key, soap.item_key)

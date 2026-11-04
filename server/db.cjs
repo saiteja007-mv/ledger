@@ -148,6 +148,12 @@ function initDb(file = process.env.FINANCE_DB || DEFAULT_DB) {
       kind TEXT NOT NULL CHECK (kind = 'used_up'),
       at   TEXT NOT NULL, actor TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+    -- "Used 329 g today": qty is already in the item's unit. Not an item_events kind, so a meal log neither
+    -- moves the shopping change marker (no extra paid AI runs) nor lifts a dismissed suggestion.
+    CREATE TABLE IF NOT EXISTS item_usage (
+      id INTEGER PRIMARY KEY, item_key TEXT NOT NULL, unit TEXT NOT NULL, qty REAL NOT NULL CHECK (qty > 0),
+      at TEXT NOT NULL, actor TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     -- close_event_id / close_receipt_id: the newest item_events / receipts id when the row was
     -- closed, so "new information since" never depends on clocks. restock_date: set only when the
     -- owner ticks a row bought with no receipt; inventory() counts it as a rebuy on that day.
@@ -685,7 +691,7 @@ const purchaseLines = (c, item_key = null) => c.prepare(
 function inventory({ q = null, status = null, include_untracked = false, today = localDay() } = {}) {
   const c = conn(), key = (k, u) => `${k}\0${u}`
   const untracked = ['off', 'once', 'lapsed'], all = include_untracked || untracked.includes(status)   // asking for one implies them
-  const pairs = new Map(), used = new Map()
+  const pairs = new Map(), used = new Map(), logs = new Map()
   for (const r of purchaseLines(c)) {
     const k = key(r.item_key, r.unit)
     if (!pairs.has(k)) pairs.set(k, { item_key: r.item_key, unit: r.unit, rows: [], ticks: [] })
@@ -695,10 +701,14 @@ function inventory({ q = null, status = null, include_untracked = false, today =
     const k = key(e.item_key, e.unit)
     used.set(k, [...(used.get(k) || []), e.at])
   }
+  for (const u of c.prepare('SELECT item_key, unit, qty, at FROM item_usage').all()) {
+    const k = key(u.item_key, u.unit)
+    logs.set(k, [...(logs.get(k) || []), { date: u.at, qty: u.qty }])
+  }
   const tracked = new Map(c.prepare('SELECT item_key, unit, tracked FROM item_settings').all().map((s) => [key(s.item_key, s.unit), s.tracked]))
   const estimate = (p) => estimateItem({
     purchases: [...p.rows.map((r) => ({ date: r.purchased_at, qty: r.qty })), ...p.ticks],
-    usedUp: used.get(key(p.item_key, p.unit)) || [], tracked: tracked.get(key(p.item_key, p.unit)) ?? null, today })
+    usedUp: used.get(key(p.item_key, p.unit)) || [], used: logs.get(key(p.item_key, p.unit)) || [], tracked: tracked.get(key(p.item_key, p.unit)) ?? null, today })
 
   // Ticked bought on the shopping list with no receipt: a rebuy of the last quantity on that day,
   // for the unit bought most recently, unless a receipt for the item already covers the day.
@@ -731,15 +741,46 @@ function inventory({ q = null, status = null, include_untracked = false, today =
   return out.sort((a, b) => a.name.localeCompare(b.name) || a.unit.localeCompare(b.unit))
 }
 
-// "I ran out." Closes the current cycle early, which is how the estimate gets real data.
-// unit defaults to the one bought most recently; the same (item, unit, day) twice is a no-op.
-// There is no undo, so a typo'd day (2027, or Feb 30) is refused rather than stored.
-function markUsedUp({ item_key, unit = null, at, actor = null, today = localDay() }) {
+// A real YYYY-MM-DD no later than today, or an error: inventory writes have no undo.
+function pastDay(at, today) {
   const d = String(at ?? '').slice(0, 10), [y, mo, dd] = d.split('-').map(Number)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || new Date(Date.UTC(y, mo - 1, dd)).toISOString().slice(0, 10) !== d)
     throw new Error('at must be a real date as YYYY-MM-DD')
   if (d > String(today).slice(0, 10)) throw new Error(`at ${d} is after today (${String(today).slice(0, 10)})`)
-  const c = conn()
+  return d
+}
+
+// [kind, size in g / ml / 1] for the units receipt lines can have (UNIT_ALIASES values)
+const UNIT_SIZE = { g: ['mass', 1], kg: ['mass', 1000], oz: ['mass', 28.349523125], lb: ['mass', 453.59237],
+  ml: ['volume', 1], l: ['volume', 1000], gal: ['volume', 3785.411784], each: ['count', 1] }
+const round3 = (x) => Math.round(x * 1000) / 1000
+
+// "I used 329 g of the rice." The amount goes into the item's own unit (the one bought most recently, or
+// `unit`) and counts against the current pack; with no finished cycle yet it also sets the rate. Every call
+// is a new use (two meals a day are two logs). No undo, so an amount bigger than the last pack is refused.
+function logUsage({ item_key, unit = null, qty, qty_unit = null, at, actor = null, today = localDay() }) {
+  const d = pastDay(at, today)
+  if (typeof qty !== 'number' || !(qty > 0) || !Number.isFinite(qty)) throw new Error('qty must be a positive number')
+  const lines = purchaseLines(conn(), item_key), hit = lines.findLast((r) => !unit || r.unit === unit)
+  if (!hit) throw new Error(`no purchases of ${item_key}`)
+  const from = qty_unit == null ? hit.unit : UNIT_ALIASES[String(qty_unit).trim().toLowerCase()]
+  if (!from) throw new Error(`unknown unit ${qty_unit}`)
+  const a = UNIT_SIZE[from], b = UNIT_SIZE[hit.unit]
+  if (from !== hit.unit && (!a || !b || a[0] !== b[0])) throw new Error(`can't convert ${from} to ${hit.unit}`)
+  const q = from === hit.unit ? qty : (qty * a[1]) / b[1]
+  const pack = lines.filter((r) => r.unit === hit.unit && r.purchased_at.slice(0, 10) === hit.purchased_at.slice(0, 10))
+    .reduce((s, r) => s + (r.qty > 0 ? r.qty : 1), 0)
+  if (q > pack) throw new Error(`${round3(q)} ${hit.unit} is more than the ${round3(pack)} ${hit.unit} last bought`)
+  conn().prepare('INSERT INTO item_usage (item_key, unit, qty, at, actor) VALUES (?,?,?,?,?)').run(item_key, hit.unit, q, d, actor)
+  audit('log_usage', actor, { item_key, unit: hit.unit, qty: q, qty_given: qty, qty_unit: from, at: d }, 1)
+  return { item_key, unit: hit.unit, qty: round3(q), at: d }
+}
+
+// "I ran out." Closes the current cycle early, which is how the estimate gets real data.
+// unit defaults to the one bought most recently; the same (item, unit, day) twice is a no-op.
+// There is no undo, so a typo'd day (2027, or Feb 30) is refused rather than stored.
+function markUsedUp({ item_key, unit = null, at, actor = null, today = localDay() }) {
+  const d = pastDay(at, today), c = conn()
   const hit = purchaseLines(c, item_key).findLast((r) => !unit || r.unit === unit)
   if (!hit) throw new Error(`no purchases of ${item_key}`)
   const n = c.prepare(`INSERT INTO item_events (item_key, unit, kind, at, actor)
@@ -984,7 +1025,7 @@ module.exports = {
   recordBalance, listBalances, setBudget, listBudgets,
   addReceipt, matchReceiptToTransaction, setBillStatus, receiptsAwaitingBill, applyBill,
   parseReceiptLine, syncReceiptItems, setReceiptItems, priceItems, priceHistory,
-  inventory, markUsedUp, setItemTracking,
+  inventory, markUsedUp, logUsage, setItemTracking,
   shoppingList, refreshShoppingRules, isSuppressed, updateShoppingList, closeBoughtFromReceipt, applyShoppingAI,
   requestShoppingRefresh, shoppingState, claimShoppingRun, finishShoppingRun, shoppingChangeMarker,
   audit, listAudit, stats,

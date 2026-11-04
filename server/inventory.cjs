@@ -21,9 +21,10 @@ const dayNum = (s) => { const [y, m, d] = String(s).slice(0, 10).split('-').map(
 const round2 = (x) => Math.round(x * 100) / 100
 const median = (a) => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2 }
 
-// purchases: { date, qty }[]  usedUp: date[]  tracked: null (auto) | 0 | 1  today: 'YYYY-MM-DD'
+// purchases: { date, qty }[]  usedUp: date[]  used: { date, qty }[] logged amounts, in the item unit
+// tracked: null (auto) | 0 | 1  today: 'YYYY-MM-DD'
 // Every field is always present; the ones that do not apply to the status are null.
-function estimateItem({ purchases, usedUp = [], tracked = null, today }) {
+function estimateItem({ purchases, usedUp = [], used = [], tracked = null, today }) {
   // same-day purchases merge into one; a missing or zero qty counts as one pack
   const byDay = new Map()
   for (const p of purchases) { const d = String(p.date).slice(0, 10); byDay.set(d, (byDay.get(d) || 0) + (p.qty > 0 ? p.qty : 1)) }
@@ -38,28 +39,33 @@ function estimateItem({ purchases, usedUp = [], tracked = null, today }) {
     const end = ups.find((u) => u > b.n && u <= next) ?? (next === Infinity ? null : next)
     return end == null ? [] : [(end - b.n) / b.qty]
   })
-  const last = buys.at(-1)
-  const L = gaps.length ? median(gaps.slice(-CYCLES)) : null
+  const last = buys.at(-1), now = dayNum(today)
+  // Amounts logged since the last purchase day: what is gone from the current pack, at least.
+  const logs = used.map((u) => ({ n: dayNum(u.date), qty: Number(u.qty) || 0 })).filter((u) => u.n >= last.n && u.qty > 0)
+  const logged = logs.reduce((s, u) => s + u.qty, 0)
+  // ponytail: with no finished cycle the logged amounts set the rate, which assumes every use was logged
+  const L = gaps.length ? median(gaps.slice(-CYCLES)) : logged ? Math.max(1, now - last.n) / logged : null
   const out = (status, x = {}) => ({
     status, last_bought: last.date, last_qty: last.qty, qty_left: null, used_pct: null, days_left: null,
     lasts_days: null, days_per_unit: null, cycles: gaps.length, ...x,
   })
 
   if (tracked === 0) return out('off')
-  if (tracked !== 1 && buys.length < 2) return out('once')   // rebuying is what makes it a consumable
+  // rebuying is what makes it a consumable, and so is logging what was used
+  if (tracked !== 1 && buys.length < 2 && !logged) return out('once')
   if (L == null) return out('learning')
 
-  const E = L * last.qty, now = dayNum(today)
+  const E = L * last.qty
   const life = { days_per_unit: round2(L), lasts_days: Math.round(E) }
   const gone = { ...life, qty_left: 0, used_pct: 100, days_left: 0 }
-  // quiet since the later of the last purchase and the last Used up
-  const quiet = now - Math.max(last.n, ups.at(-1) ?? -Infinity)
+  // quiet since the latest of the last purchase, the last Used up and the last logged use
+  const quiet = now - Math.max(last.n, ups.at(-1) ?? -Infinity, ...logs.map((u) => u.n))
   if (quiet > LAPSE_FACTOR * E && quiet >= LAPSE_MIN_DAYS) return out('lapsed', gone)
   if (ups.some((u) => u > last.n)) return out('used_up', gone)
 
-  const age = Math.max(0, now - last.n), used = Math.min(1, age / E), left = Math.max(0, E - age)
-  return out(used >= RUNNING_LOW_USED || left <= RUNNING_LOW_DAYS ? 'running_low' : 'in_stock', {
-    ...life, qty_left: round2(last.qty * (1 - used)), used_pct: Math.round(used * 100), days_left: Math.round(left),
+  const age = Math.max(0, now - last.n), usedPart = Math.min(1, Math.max(age / E, logged / last.qty)), left = E * (1 - usedPart)
+  return out(usedPart >= RUNNING_LOW_USED || left <= RUNNING_LOW_DAYS ? 'running_low' : 'in_stock', {
+    ...life, qty_left: round2(last.qty * (1 - usedPart)), used_pct: Math.round(usedPart * 100), days_left: Math.round(left),
   })
 }
 

@@ -318,6 +318,10 @@ export function buildServer(d) {
     { item_key: z.string(), unit: z.string().optional(), date: z.string().optional() },
     async ({ item_key, unit, date }) => db.markUsedUp({ item_key, unit, at: date || today(), actor: 'mcp' }))
 
+  W('log_usage', 'Record an amount used from what is in the house, such as 329 g of rice cooked for a meal. It counts against the pack bought last, and until an item has a finished pack it also sets how fast the item goes, so `qty_left` and `days_left` appear from the first pack. `qty_unit` (g, kg, oz, lb, ml, l, gal, each) is converted to the item\'s own unit, which is the default. Each call is a new use; there is no undo, and an amount bigger than the last pack is refused. `item_key` comes from inventory; `date` is YYYY-MM-DD, default today.',
+    { item_key: z.string(), qty: z.number().positive(), qty_unit: z.string().optional(), unit: z.string().optional(), date: z.string().optional() },
+    async ({ item_key, qty, qty_unit, unit, date }) => db.logUsage({ item_key, qty, qty_unit, unit, at: date || today(), actor: 'mcp', today: today() }))
+
   W('set_item_tracking', 'Override whether an item is tracked in inventory. `tracked: true` always tracks it, `false` hides it, `null` goes back to automatic (tracked once bought on 2+ days). `item_key` and `unit` come from inventory.',
     { item_key: z.string(), unit: z.string(), tracked: z.boolean().nullable() },
     async ({ item_key, unit, tracked }) => db.setItemTracking({ item_key, unit, tracked, actor: 'mcp' }))

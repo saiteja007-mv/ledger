@@ -118,3 +118,41 @@ test('a status filter for off, once or lapsed finds those without include_untrac
   assert.deepEqual(db.inventory({ q: 'test vinegar', status: 'once', today: '2026-10-12' }).map((i) => i.status), ['once'])
   assert.equal(db.inventory({ q: 'test vinegar', today: '2026-10-12' }).length, 0, 'no filter still hides them')
 })
+
+// ── logged usage ("I used 329 g of rice") ─────────────────────────────────────
+const U = (date, qty) => ({ date, qty })
+test('logged amounts set the rate of a first bag and what is left', () => {
+  const r = inv.estimateItem({ purchases: [P('2026-10-01', 10)], usedUp: [], used: [U('2026-10-03', 1), U('2026-10-06', 1)], tracked: null, today: '2026-10-06' })
+  assert.deepEqual([r.status, r.qty_left, r.used_pct, r.days_left, r.lasts_days, r.days_per_unit, r.cycles], ['in_stock', 8, 20, 20, 25, 2.5, 0])
+})
+test('with finished cycles the rate stays theirs, and a log can only show more gone', () => {
+  const r = inv.estimateItem({ purchases: [P('2026-10-01'), P('2026-10-07')], usedUp: [], used: [U('2026-10-08', 0.9)], tracked: null, today: '2026-10-08' })
+  assert.deepEqual([r.status, r.qty_left, r.days_left, r.days_per_unit], ['running_low', 0.1, 1, 6])
+})
+test('logs from before the last purchase belong to the old bag', () => {
+  const r = inv.estimateItem({ purchases: [P('2026-10-01'), P('2026-10-07')], usedUp: [], used: [U('2026-10-03', 1)], tracked: null, today: '2026-10-08' })
+  assert.deepEqual([r.status, r.qty_left, r.days_left], ['in_stock', 0.83, 5])
+})
+test('a log keeps an item from lapsing, and off still wins', () => {
+  const base = { purchases: [P('2026-10-01'), P('2026-10-07')], usedUp: [], tracked: null, today: '2026-11-10' }
+  assert.equal(inv.estimateItem(base).status, 'lapsed')
+  assert.equal(inv.estimateItem({ ...base, used: [U('2026-10-20', 0.1)] }).status, 'running_low')
+  assert.equal(inv.estimateItem({ ...base, used: [U('2026-10-20', 0.1)], tracked: 0 }).status, 'off')
+})
+test('log_usage converts to the item unit, adds up, and refuses what cannot be right', () => {
+  db.addReceipt({ merchant: 'Corner Market', purchased_at: '2026-10-29T10:00:00', total_cents: 2599, line_items: [{ name: 'Test basmati rice 20 lb', price: 25.99 }] })
+  const T = '2026-11-04', rice = () => db.inventory({ q: 'test basmati', include_untracked: true, today: T })[0]
+  assert.deepEqual([rice().status, rice().unit, rice().last_qty], ['once', 'lb', 20])
+  assert.deepEqual(db.logUsage({ item_key: rice().item_key, qty: 329, qty_unit: 'g', at: T, today: T }), { item_key: rice().item_key, unit: 'lb', qty: 0.725, at: T })
+  assert.deepEqual([rice().status, rice().qty_left, rice().days_left, rice().cycles], ['in_stock', 19.27, 159, 0])
+  db.logUsage({ item_key: rice().item_key, qty: 329, qty_unit: 'grams', at: T, today: T })   // a second meal the same day counts too
+  assert.equal(rice().qty_left, 18.55)
+  const k = rice().item_key
+  assert.throws(() => db.logUsage({ item_key: k, qty: 1, qty_unit: 'cups', at: T, today: T }), /unknown unit cups/)
+  assert.throws(() => db.logUsage({ item_key: 'test oat milk', qty: 1, qty_unit: 'g', at: T, today: T }), /can't convert g to gal/)
+  for (const qty of [0, -1, NaN, 'lots']) assert.throws(() => db.logUsage({ item_key: k, qty, at: T, today: T }), /qty must be a positive number/, String(qty))
+  assert.throws(() => db.logUsage({ item_key: k, qty: 25, at: T, today: T }), /25 lb is more than the 20 lb last bought/)
+  assert.throws(() => db.logUsage({ item_key: k, qty: 1, at: '2026-11-05', today: T }), /after today/)
+  assert.throws(() => db.logUsage({ item_key: 'never bought', qty: 1, at: T, today: T }), /no purchases of never bought/)
+  assert.equal(db.listAudit(100).filter((a) => a.tool === 'log_usage').length, 2)
+})

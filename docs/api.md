@@ -87,6 +87,7 @@ added.
 | `item_price_history` | **item_key**, unit | Price history chart |
 | `inventory` | q, status, include_untracked | Inventory |
 | `mark_used_up` | **item_key**, unit, date | Inventory, Used up |
+| `log_usage` | **item_key**, **qty**, qty_unit, unit, date | (MCP; meal logs) |
 | `set_item_tracking` | **item_key**, **unit**, **tracked** (true, false or null) | Inventory, Track / Don't track |
 | `shopping_list` | | Shopping List |
 | `update_shopping_list` | add (`[{name, qty}]`), bought, dismiss, remove (lists of ids) | Shopping List |
@@ -102,7 +103,7 @@ added.
 
 | Status | Meaning |
 |---|---|
-| `learning` | tracked, but no finished cycle yet to learn from |
+| `learning` | tracked, but no finished cycle and no logged use yet to learn from |
 | `in_stock` | enough left |
 | `running_low` | 80% of the last pack is gone, or 2 days or fewer are left |
 | `used_up` | Used up was tapped since the last purchase |
@@ -117,6 +118,13 @@ of them. `q` matches the item key or name; `status` keeps one status.
   (today by default). The same item, unit and day twice is recorded once. An item with no purchases is a 400
   (`no purchases of <item_key>`), and so is a `date` that is not a real day or is after today, as there is
   no undo. Returns `{item_key, unit, at}`.
+- `log_usage` records an amount used, such as `{qty: 329, qty_unit: "g"}` for rice cooked in a meal.
+  `qty_unit` (g, kg, oz, lb, ml, l, gal, each) is converted to the item's unit (the default); mass and volume
+  don't mix, so `g` on a `gal` item is a 400 (`can't convert g to gal`). The amount counts against the pack
+  bought last, and until the item has a finished cycle it also sets the rate, so `qty_left` and `days_left`
+  show from the first pack. Every call is a new use. No undo, so an amount bigger than the last pack, a
+  `qty` that isn't a positive number, or a bad `date` is a 400. Returns `{item_key, unit, qty, at}` with
+  `qty` in the item's unit.
 - `set_item_tracking` has to be sent a `tracked`: `true` always tracks the item, `false` hides it, and `null`
   goes back to automatic. Returns `{item_key, unit, tracked}` with `tracked` as `1`, `0` or `null`.
 - `shopping_list` returns `{items, total, total_cents, ai}`. Each item has `id`, `item_key`, `unit`, `name`,
