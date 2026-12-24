@@ -4,6 +4,8 @@ Your own personal finance tracker, on your own computer. One SQLite file holds e
 from a web app, an iPhone app with home-screen widgets, or an AI assistant (Claude, ChatGPT) over MCP.
 Single user, no cloud account, no subscription, three npm dependencies.
 
+https://github.com/user-attachments/assets/6eb6fd93-a906-44a3-9904-192b5584489c
+
 ## What it does
 
 - **Transactions** across any number of accounts and currencies (non-USD rows are converted at that day's
