@@ -19,9 +19,12 @@ let dbFile = null
 
 const DEFAULT_DB = path.join(__dirname, '..', '.data', 'finance.sqlite')
 
+// The database in use, for whatever has to sit beside it (receipt photos, backups).
+const databaseFile = () => dbFile || process.env.FINANCE_DB || DEFAULT_DB
+
 // Receipt images live beside whichever database is open, so both processes agree on the
 // location and pointing FINANCE_DB at a copy keeps a test run's uploads out of real data.
-const receiptDir = () => path.join(path.dirname(dbFile || process.env.FINANCE_DB || DEFAULT_DB), 'receipts')
+const receiptDir = () => path.join(path.dirname(databaseFile()), 'receipts')
 
 // Resolve a stored image_path to a real file. Names are content hashes written by the web
 // uploader; anything else (or a missing file) returns null rather than reaching the disk.
@@ -105,6 +108,13 @@ function initDb(file = process.env.FINANCE_DB || DEFAULT_DB) {
       balance_cents INTEGER NOT NULL,
       currency      TEXT NOT NULL DEFAULT 'USD',
       PRIMARY KEY (account_id, as_of_date)
+    );
+
+    -- The last exchange rate that was fetched, for when the next lookup fails. A rate, not money, so REAL.
+    CREATE TABLE IF NOT EXISTS fx_rates (
+      currency TEXT PRIMARY KEY,
+      usd_rate REAL NOT NULL,          -- USD per one unit
+      as_of    TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS budgets (
@@ -476,6 +486,13 @@ function setBudget({ category, period = 'monthly', limit_cents, currency = 'USD'
   return { category, period, limit_cents }
 }
 const listBudgets = () => conn().prepare('SELECT * FROM budgets ORDER BY category').all()
+
+function saveFxRate({ currency, usd_rate, as_of }) {
+  conn().prepare(`INSERT INTO fx_rates (currency, usd_rate, as_of) VALUES (?,?,?)
+                  ON CONFLICT(currency) DO UPDATE SET usd_rate=excluded.usd_rate, as_of=excluded.as_of
+                  WHERE usd_rate<>excluded.usd_rate OR as_of<>excluded.as_of`).run(currency, usd_rate, as_of)
+}
+const lastFxRate = (currency) => conn().prepare('SELECT usd_rate, as_of FROM fx_rates WHERE currency=?').get(currency) || null
 
 function addReceipt(r) {
   const c = conn()
@@ -975,13 +992,13 @@ const stats = () => ({
 })
 
 module.exports = {
-  initDb, toCents, externalId, receiptDir, receiptImageFile,
+  initDb, databaseFile, toCents, externalId, receiptDir, receiptImageFile,
   upsertAccount, listAccounts, accountByName,
   upsertTransaction, upsertTransactions, listTransactions, countTransactions, searchTransactions,
   summary, categoryBreakdown, setCategory, markReviewed, voidTransaction,
   updateTransaction, getTransaction, receiptsForTransaction,
   monthlySeries, distinctCategories, categoryStats, renameCategory, listReceipts, attachReceipt,
-  recordBalance, listBalances, setBudget, listBudgets,
+  recordBalance, listBalances, setBudget, listBudgets, saveFxRate, lastFxRate,
   addReceipt, matchReceiptToTransaction, setBillStatus, receiptsAwaitingBill, applyBill,
   parseReceiptLine, syncReceiptItems, setReceiptItems, priceItems, priceHistory,
   inventory, markUsedUp, setItemTracking,

@@ -19,6 +19,9 @@ const categorize = require('../server/categorize.cjs')
 const reconcile = require('../server/reconcile.cjs')
 const bill = require('../server/bill.cjs')
 const fx = require('../server/fx.cjs')
+const networth = require('../server/networth.cjs')
+const { currentBudgets } = require('../server/budgets.cjs')
+const { startBackupTimer } = require('../server/backup.cjs')
 const { startShoppingTimer, readKey, saveKey } = require('../server/shopping-ai.cjs')
 
 const PORT = Number(process.env.FINANCE_WEB_PORT || 42832)
@@ -172,87 +175,6 @@ const centsFrom = (o, key = 'amount') => o[`${key}_cents`] != null ? Math.round(
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.heic': 'image/heic', '.pdf': 'application/pdf' }
 
-// ---- account classification -----------------------------------------------
-//
-// accounts.kind may be empty on older rows; these name lists fill it in so classification
-// never requires an UPDATE to the accounts table. Your own account names live in
-// .data/account-kinds.json (gitignored), e.g. {"credit":["Visa 1234"],"checking":["Checking"]}.
-// ponytail: name-keyed, not data-driven — add the name there when a new account needs it.
-const ACCOUNT_KINDS = (() => {
-  const d = { credit: [], checking: ['Checking'], cash: ['Cash'], people: ['Splitwise', 'Friends'] }
-  try { return { ...d, ...JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'account-kinds.json'), 'utf8')) } } catch { return d }
-})()
-const CARD_NAMES = new Set(ACCOUNT_KINDS.credit)
-const BANKING_NAMES = new Set(ACCOUNT_KINDS.checking)
-const CASH_NAMES = new Set(ACCOUNT_KINDS.cash)
-const PEOPLE_NAMES = new Set(ACCOUNT_KINDS.people)
-
-function inferKind(name) {
-  if (CARD_NAMES.has(name)) return 'credit'
-  if (BANKING_NAMES.has(name)) return 'checking'
-  if (CASH_NAMES.has(name)) return 'cash'
-  if (PEOPLE_NAMES.has(name)) return 'people'
-  return null
-}
-
-const GROUP_LABELS = { banking: 'Banking', cards: 'Cards', cash: 'Cash', people: 'People' }
-const GROUP_ORDER = ['banking', 'cards', 'cash', 'people']
-function groupKeyFor(kind) {
-  if (kind === 'checking') return 'banking'
-  if (kind === 'credit') return 'cards'
-  if (kind === 'cash' || kind === 'wallet' || kind === 'virtual') return 'cash'
-  return 'people'
-}
-
-// One account row extended with net-worth fields. `signed_cents` is the account's
-// contribution to net worth (a liability's owed balance flips sign); `drift_cents` is
-// ledger movement recorded strictly AFTER the anchor date — never a from-zero implied
-// balance compared against a reported one (that comparison is the D1 bug this replaces).
-// usd_rate converts this account's native currency for net worth; balances stay native.
-function extendAccount(a, usd_rate = 1) {
-  const tx = db.listTransactions({ account: a.name, limit: 100000 })
-  const snaps = db.listBalances(a.name)
-  const kind_resolved = a.kind || inferKind(a.name) || 'other'
-  const is_liability = kind_resolved === 'credit'
-  const implied_cents = reconcile.impliedBalance(tx)
-  const latest = snaps[0] || null
-  const anchor = latest ? { as_of_date: latest.as_of_date, cents: latest.balance_cents } : null
-  const verified = snaps.length > 0
-  const raw_drift_cents = anchor
-    ? tx.filter((t) => t.posted_at.slice(0, 10) > anchor.as_of_date).reduce((s, t) => s + reconcile.delta(t), 0)
-    : null
-  // drift_cents means "change in this account's contribution to net worth since the anchor",
-  // so it needs the same liability sign-flip as signed_cents (was previously unflipped — D1 bug).
-  const drift_cents = raw_drift_cents == null ? null : (is_liability ? -raw_drift_cents : raw_drift_cents)
-  // The balance as of NOW, in the account's own reporting convention (owed, for a card). The
-  // anchor alone is only what a statement said on its date; an account row should show today's
-  // number. Reading the anchor as "the balance" made a checking account look stuck at its
-  // statement figure after money had moved through it. drift_cents already carries the liability
-  // sign-flip, so this addition is correct for assets and liabilities alike.
-  const current_cents = anchor ? anchor.cents + (drift_cents ?? 0) : implied_cents
-  // Net-worth contribution as of NOW, from current_cents rather than the anchor. Deriving it
-  // from the anchor made the group totals and net worth disagree with the rows above them:
-  // an account row showed today's balance while its group total still showed the old anchor.
-  const signed_cents = Math.round((is_liability ? -current_cents : current_cents) * usd_rate)
-  return {
-    ...a, transactions: tx.length, implied_cents, latest_balance: anchor ? { as_of_date: anchor.as_of_date, cents: anchor.cents } : null,
-    kind_resolved, is_liability, verified, anchor, signed_cents, signed_is_estimate: !anchor,
-    drift_cents, current_cents, group: groupKeyFor(kind_resolved),
-  }
-}
-
-// Net worth is in USD, so each non-USD account is converted at today's live rate. If the rate
-// can't be fetched the account counts at 1:1 rather than breaking the page; usd_rate: null flags it.
-async function extendAccounts() {
-  const out = []
-  for (const a of db.listAccounts()) {
-    let rate = 1, ok = true
-    try { rate = await fx.usdRate(a.currency) } catch (e) { ok = false; console.error(`[fx] ${e.message}`) }
-    out.push({ ...extendAccount(a, rate), usd_rate: ok ? rate : null })
-  }
-  return out
-}
-
 // ---- API -----------------------------------------------------------------
 
 async function api(req, res, url) {
@@ -267,7 +189,7 @@ async function api(req, res, url) {
   const to = q.has('to') ? q.get('to') : nextMonth()
 
   if (GET && p === '/bootstrap') {
-    const accounts = await extendAccounts()
+    const accounts = await networth.extendAccounts()
     return json(res, 200, {
       ok: true, stats: db.stats(), accounts, categories: db.distinctCategories(),
       budgets: db.listBudgets(), today: today(), month: monthStart().slice(0, 7),
@@ -514,11 +436,7 @@ async function api(req, res, url) {
     return json(res, 200, { ok: true, ...db.recordBalance({ account: b.account, as_of_date: b.as_of_date, balance_cents: c }) })
   }
   if (GET && p === '/budgets') {
-    return json(res, 200, reconcile.budgetStatus({
-      budgets: db.listBudgets(),
-      spendByCategory: db.categoryBreakdown({ from: monthStart(), to: nextMonth(), direction: 'expense', limit: 200 }).map((r) => ({ category: r.category, cents: r.cents })),
-      period_label: monthStart().slice(0, 7),
-    }))
+    return json(res, 200, currentBudgets(db, today()))
   }
   if (POST && p === '/budgets') {
     const b = await readJson(req)
@@ -545,19 +463,7 @@ async function api(req, res, url) {
       ledger_movement: money(r.ledger_movement_cents), drift: money(r.drift_cents) })
   }
 
-  if (GET && p === '/networth') {
-    const accounts = await extendAccounts()
-    const groups = GROUP_ORDER.map((key) => {
-      const rows = accounts.filter((a) => a.group === key)
-      return { key, label: GROUP_LABELS[key], total_cents: rows.reduce((s, a) => s + a.signed_cents, 0), accounts: rows }
-    })
-    const assets_cents = accounts.filter((a) => !a.is_liability).reduce((s, a) => s + a.signed_cents, 0)
-    const liabilities_cents = accounts.filter((a) => a.is_liability).reduce((s, a) => s - a.signed_cents, 0)
-    return json(res, 200, {
-      assets_cents, liabilities_cents, net_cents: assets_cents - liabilities_cents,
-      unverified_count: accounts.filter((a) => !a.verified).length, groups,
-    })
-  }
+  if (GET && p === '/networth') return json(res, 200, await networth.netWorth())
 
   if (GET && p === '/audit') return json(res, 200, db.listAudit(num(q.get('limit'), 100)))
 
@@ -652,4 +558,5 @@ server.listen(PORT, HOST, () => {
   for (const id of db.receiptsAwaitingBill()) queueBill(id)   // reads interrupted by a restart
   // The only process that ever calls Claude; everyone else just sets the refresh marker in the DB.
   if (process.env.LEDGER_SHOPPING_TIMER !== 'off') startShoppingTimer({ db })
+  if (process.env.LEDGER_BACKUP_TIMER !== 'off') startBackupTimer({ dbFile: db.databaseFile() })
 })

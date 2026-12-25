@@ -140,8 +140,10 @@ Budgets and the Home chart expand to the expenses their number adds up. The app 
 - `category` is the text `budget_status` or `category_breakdown` returned, byte for byte; rows
   with none are `"(uncategorized)"`, and the budget `"Total"` sends no category at all.
 - `from` and `to` are the first day of the month `budget_status.period_label` (or
-  `spending_summary.from`) names and of the next month. Weekly budgets are totalled over the whole
-  month by `budget_status`, so their list is the month's too.
+  `spending_summary.from`) names and of the next month. That is right for monthly budgets. A weekly one
+  is totalled over its own week, which `budget_status` gives as `from` and `to` (Monday, and the Monday
+  after). `period_label` stays the month even there, because installed apps read it as `YYYY-MM`; until the
+  app uses `from` and `to`, a weekly budget's list shows the whole month, more than its number.
 - The same set is summed in both places: not voided, direction expense, `base_amount` (USD). The
   list adds up to the number exactly, FX rows included.
 - `limit` tops out at 1000 and there is no offset, so a full page is followed by another query
@@ -163,8 +165,10 @@ domain the text spells out gives the brand's domain, and the server fetches that
 icon service (`LEDGER_LOGO_URL` overrides it) and caches it in `.data/logos/` (`LEDGER_LOGO_DIR`); a miss is
 remembered for a week. Only the domain leaves the server. The app asks once per merchant text and keeps the PNG.
 
-`networth` comes from `server/networth.cjs`. That module is lifted from `web/index.cjs`, which still
-has its own copy; point the web app at the module the next time `web/index.cjs` is edited.
+`networth` comes from `server/networth.cjs`, which the web app uses too. Each account carries `usd_rate` and
+`usd_rate_as_of`, the day that rate is from: when the rate service is down, the last rate that worked is used.
+An account whose currency has never had one has `usd_rate: null`, adds 0 to every total, and is named in
+`unconverted`.
 
 ## Receipts from the phone
 

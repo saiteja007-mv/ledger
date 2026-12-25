@@ -36,4 +36,19 @@ async function fillRates(items, db) {
   return items
 }
 
-module.exports = { usdRate, fillRates }
+// Today's rate for valuing a balance: live when the lookup works, else the last one that did, with the day it is
+// from. Null when there has never been one; the caller must then leave the amount out, never count it as USD.
+async function currentRate(currency, db) {
+  if (!currency || currency === 'USD') return { rate: 1, as_of: null }
+  try {
+    const rate = await usdRate(currency), as_of = new Date().toISOString().slice(0, 10)
+    db.saveFxRate({ currency, usd_rate: rate, as_of })
+    return { rate, as_of }
+  } catch (e) {
+    console.error(`[fx] ${e.message}`)
+    const last = db.lastFxRate(currency)
+    return last ? { rate: last.usd_rate, as_of: last.as_of } : null
+  }
+}
+
+module.exports = { usdRate, currentRate, fillRates }
