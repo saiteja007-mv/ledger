@@ -42,7 +42,7 @@ function impliedBalance(transactions) {
   return transactions.reduce((a, t) => a + delta(t), 0)
 }
 
-// A budget on this reserved category is the overall monthly limit: it counts ALL spending,
+// A budget on this reserved category is the overall limit for its period: it counts ALL spending,
 // not one category's.
 const TOTAL_BUDGET = 'Total'
 function budgetStatus({ budgets, spendByCategory, period_label }) {

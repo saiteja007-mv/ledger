@@ -11,6 +11,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import fx from './fx.cjs'
+import { currentBudgets } from './budgets.cjs'
 
 function tokenEqual(a, b) {
   const ab = Buffer.from(String(a ?? ''))
@@ -135,13 +136,9 @@ export function buildServer(d) {
       direction: a.direction || 'expense', limit: a.limit || 20 })
       .map((r) => ({ category: r.category, count: r.n, total: money(r.cents), total_cents: r.cents })))
 
-  T('budget_status', 'Budgets vs actual spend this month, worst overrun first.', {},
-    async () => reconcile.budgetStatus({
-      budgets: db.listBudgets(),
-      spendByCategory: db.categoryBreakdown({ from: monthStart(), to: nextMonth(), direction: 'expense', limit: 200 })
-        .map((r) => ({ category: r.category, cents: r.cents })),
-      period_label: monthStart().slice(0, 7),
-    }).map((b) => ({ ...b, limit: money(b.limit_cents), spent: money(b.spent_cents), remaining: money(b.remaining_cents) })))
+  T('budget_status', 'Budgets vs actual spend, worst overrun first. Monthly budgets cover this calendar month, weekly ones this week (Monday to Sunday); from and to give the dates, to exclusive.', {},
+    async () => currentBudgets(db, today())
+      .map((b) => ({ ...b, limit: money(b.limit_cents), spent: money(b.spent_cents), remaining: money(b.remaining_cents) })))
 
   T('list_balances', 'Reported account balance snapshots (the anchor used for reconciliation).',
     { account: z.string().optional() },

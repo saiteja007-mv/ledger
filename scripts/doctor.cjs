@@ -69,6 +69,20 @@ async function main() {
       'Do the first setup (AGENTS.md, "First setup"): node scripts/setup.cjs example, then apply your plan.')
   }
 
+  if (stats) {
+    const { backupDir, listBackups, readConfig } = require(path.join(ROOT, 'server', 'backup.cjs'))
+    const newest = listBackups(backupDir(dbFile))[0]
+    const fresh = Boolean(newest) && Date.now() - Date.parse(newest.day) < 3 * 86400000
+    add('backup', 'recommended', fresh, newest ? `newest database copy is from ${newest.day}` : 'no database copy yet',
+      'The web app makes one a day while it runs; make one now with node scripts/backup.cjs')
+    let copyTo = null, problem = 'only on this disk'
+    try { copyTo = readConfig().copy_to || null } catch (e) { problem = `backup.json can't be read: ${e.message}` }
+    const second = copyTo && listBackups(copyTo)[0]
+    if (copyTo) problem = second ? `newest second copy is from ${second.day}` : `no copy in ${copyTo}`
+    add('backup-elsewhere', 'recommended', Boolean(second) && second.day === newest?.day, problem,
+      'Put {"copy_to": "<a folder on another machine or drive>"} in .data/backup.json (README, "Back up").')
+  }
+
   for (const [id, port, app, level, fix] of [
     ['web-app', PORTS.web, 'finance-web', 'required', 'Start it: node scripts/install.cjs'],
     ['iphone-api', PORTS.api, 'ledger-api', 'required', 'Start it: node scripts/install.cjs'],

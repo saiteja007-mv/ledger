@@ -1,9 +1,6 @@
 // networth.cjs — per-account balances as of now, grouped, plus net worth in USD.
 //
-// Lifted verbatim from web/index.cjs (ACCOUNT_KINDS, extendAccount, extendAccounts and the
-// /api/networth route) so the iOS API (web/api.cjs) shows exactly the balances the web app shows.
-// ponytail: web/index.cjs still carries its own copy; point it at this module the next time that
-// file is edited, and there is one copy again.
+// The web app (web/index.cjs) and the iOS API (web/api.cjs) both use this, so they show the same balances.
 const fs = require('node:fs')
 const path = require('node:path')
 const db = require('./db.cjs')
@@ -66,14 +63,14 @@ function extendAccount(a, usd_rate = 1) {
   }
 }
 
-// Net worth is in USD, so each non-USD account is converted at today's live rate. If the rate
-// can't be fetched the account counts at 1:1 rather than breaking the page; usd_rate: null flags it.
+// Net worth is in USD, so each non-USD account is converted at the latest rate there is (fx.currentRate).
+// usd_rate_as_of is the day that rate is from, null for USD. With no rate at all, usd_rate is null and the
+// account adds 0: a balance in rupees is never counted as if it were dollars.
 async function extendAccounts() {
   const out = []
   for (const a of db.listAccounts()) {
-    let rate = 1, ok = true
-    try { rate = await fx.usdRate(a.currency) } catch (e) { ok = false; console.error(`[fx] ${e.message}`) }
-    out.push({ ...extendAccount(a, rate), usd_rate: ok ? rate : null })
+    const fxRate = await fx.currentRate(a.currency, db)
+    out.push({ ...extendAccount(a, fxRate?.rate ?? 0), usd_rate: fxRate?.rate ?? null, usd_rate_as_of: fxRate?.as_of ?? null })
   }
   return out
 }
@@ -88,7 +85,9 @@ async function netWorth() {
   const liabilities_cents = accounts.filter((a) => a.is_liability).reduce((s, a) => s - a.signed_cents, 0)
   return {
     assets_cents, liabilities_cents, net_cents: assets_cents - liabilities_cents,
-    unverified_count: accounts.filter((a) => !a.verified).length, groups,
+    unverified_count: accounts.filter((a) => !a.verified).length,
+    // Accounts left out of every total above because no exchange rate is known for their currency.
+    unconverted: accounts.filter((a) => a.usd_rate == null).map((a) => a.name), groups,
   }
 }
 

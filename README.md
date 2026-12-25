@@ -72,7 +72,11 @@ AI, bank alerts, logos, currencies): [docs/extras.md](docs/extras.md).
 - **iPhone**: Tailscale on, then Ledger. With a free Apple ID, re-install every 7 days
   (`bash scripts/ios-install.sh`); your data is on the server, so nothing is lost when it lapses.
 - **Update**: `git pull`, then `node scripts/install.cjs`.
-- **Back up**: `.data/` is everything (database, receipt photos, tokens). Copy the whole folder.
+- **Back up**: the web app copies the database to `.data/backups/` once a day and keeps 30 days
+  (`node scripts/backup.cjs` makes one now, `list` shows them). For a copy that survives a dead disk, put
+  `{"copy_to": "/a/folder/on/another/machine"}` in `.data/backup.json`; it also gets the receipt photos.
+- **Restore**: `node scripts/install.cjs --uninstall` (stops Ledger, keeps the data), then
+  `node scripts/backup.cjs restore <file>`, then `node scripts/install.cjs`. The replaced database is kept.
 - **Check**: `node scripts/doctor.cjs`.
 - **Remove**: `node scripts/install.cjs --uninstall` (keeps `.data/`).
 - **Run in the foreground** while working on it: `node web/index.cjs`, `node web/api.cjs`,
